@@ -3,7 +3,8 @@
 This repository is a Cloudflare Worker that exposes an Anthropic Messages
 API–compatible endpoint backed by a Claude subscription OAuth token. Read
 `README.md` for setup and `docs/upstream.md` for the upstream contract the
-proxy depends on.
+proxy depends on. To add, rotate, or revoke a client key, follow
+`docs/keys.md`; to connect a harness, see `docs/harnesses.md`.
 
 ## Session startup
 

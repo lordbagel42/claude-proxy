@@ -58,8 +58,10 @@ openssl rand -hex 32 | pnpm exec wrangler secret put PROXY_KEY_PI   # add
 pnpm exec wrangler secret delete PROXY_KEY_PI                       # revoke
 ```
 
-The lowercased `<NAME>` labels that client in analytics. The older
-comma-separated `PROXY_API_KEYS` secret still works; its keys appear as
+[docs/keys.md](docs/keys.md) is the step-by-step runbook, and
+[docs/harnesses.md](docs/harnesses.md) shows how to point SDKs, Claude Code,
+and fx at the proxy. The lowercased `<NAME>` labels that client in analytics.
+The older comma-separated `PROXY_API_KEYS` secret still works; its keys appear as
 `legacy-1`, `legacy-2`, … in order. The proxy refuses all API requests when no
 key is configured.
 
