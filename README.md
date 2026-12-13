@@ -126,11 +126,11 @@ secrets `CLOUDFLARE_API_TOKEN` (Workers edit permission) and
 `https://claude.raygen.dev/` (also `/stats`) is a public dashboard of
 aggregate usage: requests, input/output/cache tokens, tool calls by tool name,
 web searches, models, clients, stop reasons, errors, thinking and effort
-settings, latency and time to first token, subscription rate-limit utilization
+settings, latency and time to first token (including per-model trend panels for spend, requests, tokens, and median TTFT), subscription rate-limit utilization
 (5-hour and 7-day windows), what the traffic would have cost at pay-as-you-go
 API prices (`src/pricing.ts`; requests on models it doesn't know are counted
 as unpriced), and the 50 most recent requests. The raw data is at
-`/stats.json?range=24h|7d|30d|90d|365d`. It never shows usage per proxy key or
+`/stats.json?range=12h|24h|7d|30d|90d|365d`. It never shows usage per proxy key or
 key names, and never stores prompt or completion text.
 
 Each proxied request writes one metadata row to the `StatsStore` Durable Object

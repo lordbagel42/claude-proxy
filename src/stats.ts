@@ -59,6 +59,7 @@ export function insertSql(row: StatsRow): [string, (string | number | null)[]] {
 export const RETENTION_MS = 400 * 86_400_000;
 
 const RANGES: Record<string, number> = {
+  "12h": 0.5,
   "24h": 1,
   "7d": 7,
   "30d": 30,
@@ -82,12 +83,44 @@ const TOTALS = `COUNT(*) AS requests,
   SUM(cost_usd) AS cost_usd,
   SUM(cost_usd IS NULL AND (input_tokens + output_tokens) > 0) AS unpriced,
   ROUND(AVG(ms)) AS avg_ms,
-  ROUND(AVG(ttft_ms)) AS avg_ttft_ms`;
+  ROUND(AVG(ttft_ms)) AS avg_ttft_ms,
+  COUNT(ttft_ms) AS ttft_samples`;
 
 function breakdown(column: string, limit = 25): string {
   return `SELECT COALESCE(${column}, '(none)') AS name, ${TOTALS}
     FROM requests WHERE ts >= ? GROUP BY name
     ORDER BY requests DESC LIMIT ${limit}`;
+}
+
+/**
+ * Per-model bucketed series for the trend panels. `p50_ttft_ms` is the
+ * median over streamed samples in the bucket (the upper-middle sample for
+ * even counts); buckets with no streamed samples get NULL and the page
+ * breaks the line there instead of inventing a value.
+ */
+function modelSeries(bucketMs: number): string {
+  const bucket = `(ts / ${bucketMs}) * ${bucketMs}`;
+  return `WITH agg AS (
+      SELECT ${bucket} AS bucket, COALESCE(model, '(none)') AS name,
+        SUM(input_tokens + output_tokens + cache_read + cache_write) AS tokens,
+        SUM(cost_usd) AS cost_usd, COUNT(*) AS requests
+      FROM requests WHERE ts >= ? GROUP BY bucket, name
+    ), ranked AS (
+      SELECT ${bucket} AS bucket, COALESCE(model, '(none)') AS name, ttft_ms,
+        ROW_NUMBER() OVER (
+          PARTITION BY ${bucket}, COALESCE(model, '(none)') ORDER BY ttft_ms
+        ) AS rn,
+        COUNT(*) OVER (
+          PARTITION BY ${bucket}, COALESCE(model, '(none)')
+        ) AS cnt
+      FROM requests WHERE ts >= ? AND ttft_ms IS NOT NULL
+    )
+    SELECT a.bucket, a.name, a.tokens, a.cost_usd, a.requests,
+      r.ttft_ms AS p50_ttft_ms
+    FROM agg a
+    LEFT JOIN ranked r
+      ON r.bucket = a.bucket AND r.name = a.name AND r.rn = r.cnt / 2 + 1
+    ORDER BY a.bucket, a.name`;
 }
 
 /** Queries keyed by result name; each takes `since` for every `?`. */
@@ -98,6 +131,7 @@ function queries(bucketMs: number): Record<string, string> {
       FROM requests WHERE ts >= ?`,
     series: `SELECT (ts / ${bucketMs}) * ${bucketMs} AS bucket, ${TOTALS}
       FROM requests WHERE ts >= ? GROUP BY bucket ORDER BY bucket`,
+    modelSeries: modelSeries(bucketMs),
     models: breakdown("model"),
     clients: breakdown("client"),
     stopReasons: breakdown("stop_reason"),
@@ -128,8 +162,16 @@ export function collectStats(exec: Exec, range: string | undefined) {
   const [name, days] = rangeDays(range);
   const now = Date.now();
   const since = now - days * 86_400_000;
-  // Hourly buckets for a day, daily otherwise.
-  const bucketMs = days <= 1 ? 3_600_000 : 86_400_000;
+  // 15-minute buckets for half a day, hourly for a day, 6-hourly for a
+  // week, daily otherwise: enough points to show shape without huge rows.
+  const bucketMs =
+    days <= 0.5
+      ? 900_000
+      : days <= 1
+        ? 3_600_000
+        : days <= 7
+          ? 21_600_000
+          : 86_400_000;
   const out: Record<string, unknown> = {
     range: name,
     days,
@@ -138,7 +180,7 @@ export function collectStats(exec: Exec, range: string | undefined) {
     bucketMs,
   };
   for (const [key, sql] of Object.entries(queries(bucketMs))) {
-    const params = sql.includes("?") ? [since] : [];
+    const params = [...sql.matchAll(/\?/g)].map(() => since);
     const rows = exec(sql, ...params);
     out[key] =
       key === "totals" || key === "rateLimit" ? (rows[0] ?? null) : rows;

@@ -12,6 +12,7 @@ export const STATS_PAGE = /* html */ `<!doctype html>
   --bg: #f5f4f1; --surface: #fcfcfb; --border: #e4e3df; --grid: #ebeae6;
   --text: #0b0b0b; --text-2: #52514e; --text-3: #6f6e69;
   --s1: #2a78d6; --s2: #eb6834; --s3: #1baf7a; --s4: #eda100;
+  --s5: #8b5cf6; --s6: #0e9bb5; --s7: #d64570; --s8: #7a8c1f;
   --good: #0ca30c; --warn: #fab219; --crit: #d03b3b;
   --track: #ebeae6;
 }
@@ -21,6 +22,7 @@ export const STATS_PAGE = /* html */ `<!doctype html>
     --bg: #121211; --surface: #1a1a19; --border: #2d2d2b; --grid: #262624;
     --text: #f0efec; --text-2: #c3c2b7; --text-3: #9a998f;
     --s1: #3987e5; --s2: #d95926; --s3: #199e70; --s4: #c98500;
+    --s5: #a78bfa; --s6: #22b8cf; --s7: #f06595; --s8: #a3b81e;
     --track: #2d2d2b;
   }
 }
@@ -29,6 +31,7 @@ export const STATS_PAGE = /* html */ `<!doctype html>
   --bg: #121211; --surface: #1a1a19; --border: #2d2d2b; --grid: #262624;
   --text: #f0efec; --text-2: #c3c2b7; --text-3: #9a998f;
   --s1: #3987e5; --s2: #d95926; --s3: #199e70; --s4: #c98500;
+  --s5: #a78bfa; --s6: #22b8cf; --s7: #f06595; --s8: #a3b81e;
   --track: #2d2d2b;
 }
 * { box-sizing: border-box; }
@@ -101,6 +104,16 @@ th { color: var(--text-3); font-weight: 500; border-top: 0; }
 td.num, th.num { text-align: right; }
 .err { color: var(--crit); }
 footer { color: var(--text-3); font-size: 12px; margin-top: 20px; }
+.trends { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@media (max-width: 760px) { .trends { grid-template-columns: minmax(0, 1fr); } }
+.trend select {
+  font: inherit; font-size: 13px; color: var(--text); background: var(--bg);
+  border: 1px solid var(--border); border-radius: 8px; padding: 5px 8px;
+  max-width: 100%;
+}
+.trend-total { font-size: 20px; font-weight: 600; letter-spacing: -0.01em; margin: 2px 0 4px; }
+.trend-note { color: var(--text-3); font-size: 12px; margin-top: 6px; }
+.chart .line-hit:hover { stroke: var(--text); stroke-opacity: 0.25; }
 </style>
 </head>
 <body>
@@ -125,6 +138,8 @@ footer { color: var(--text-3); font-size: 12px; margin-top: 20px; }
       <div class="chart" id="requests-chart"></div>
     </div>
   </section>
+
+  <section class="grid trends" id="trends"></section>
 
   <section class="grid">
     <div class="card">
@@ -163,7 +178,8 @@ footer { color: var(--text-3); font-size: 12px; margin-top: 20px; }
 </main>
 <script>
 (() => {
-  const RANGES = ["24h", "7d", "30d", "90d", "365d"];
+  const RANGES = ["12h", "24h", "7d", "30d", "90d", "365d"];
+  const MODEL_COLORS = ["var(--s1)", "var(--s5)", "var(--s3)", "var(--s2)", "var(--s6)", "var(--s7)", "var(--s4)", "var(--s8)"];
   const SERIES = [
     { key: "input_tokens", name: "Input", color: "var(--s1)" },
     { key: "output_tokens", name: "Output", color: "var(--s2)" },
@@ -178,6 +194,9 @@ footer { color: var(--text-3); font-size: 12px; margin-top: 20px; }
   const expanded = new Set();
   const hidden = new Set();
   let data = null, rows = [];
+  // Trend panels (Amp-style lines), one pick (model or "all") per panel.
+  const trendPick = {};
+  let modelSeries = [];
 
   const $ = (id) => document.getElementById(id);
   const el = (tag, props = {}, ...kids) => {
@@ -247,10 +266,12 @@ footer { color: var(--text-3); font-size: 12px; margin-top: 20px; }
     t = t || {};
     const req = n(t.requests);
     const prompt = n(t.input_tokens) + n(t.cache_read) + n(t.cache_write);
+    const totalTokens = prompt + n(t.output_tokens);
     const items = [
       ["API cost equivalent", usd(t.cost_usd), n(t.unpriced) ? n(t.unpriced) + " requests unpriced" : "at pay-as-you-go prices"],
       ["Requests", compact(req), full(req) + " in " + days],
       ["Input tokens", compact(t.input_tokens), "uncached prompt"],
+      ["Total tokens", compact(totalTokens), "input + output + cache"],
       ["Output tokens", compact(t.output_tokens), full(t.output_tokens)],
       ["Cache read", compact(t.cache_read), prompt ? pct(ratio(t.cache_read, prompt)) + " of prompt tokens" : ""],
       ["Cache write", compact(t.cache_write), full(t.cache_write)],
@@ -452,8 +473,155 @@ footer { color: var(--text-3); font-size: 12px; margin-top: 20px; }
     $("recent").replaceChildren(...kids);
   }
 
+
+  const TRENDS = [
+    { id: "spend", title: "Spend by Model", key: "cost_usd", fmt: usd, axis: usdAxis, all: true },
+    { id: "requests", title: "Requests by Model", key: "requests", fmt: full, axis: compact, all: true },
+    { id: "ttft", title: "P50 TTFT by Model", key: "p50_ttft_ms", fmt: ms, axis: ms, all: false },
+    { id: "tokens", title: "All Tokens", key: "tokens", fmt: full, axis: compact, all: true },
+  ];
+
+  function trendCards() {
+    $("trends").replaceChildren(...TRENDS.map((t) => {
+      const card = el("div", { class: "card trend" },
+        el("div", { class: "chart-head" },
+          el("select", { id: "trend-" + t.id, "aria-label": t.title })),
+        el("div", { class: "trend-total", id: "trend-total-" + t.id }),
+        el("div", { class: "chart", id: "trend-chart-" + t.id }),
+        el("div", { class: "trend-note", id: "trend-note-" + t.id }));
+      const sel = card.querySelector("select");
+      sel.onchange = () => { trendPick[t.id] = sel.value; trends(); };
+      return card;
+    }));
+  }
+
+  function trendModels() {
+    const totals = new Map();
+    for (const r of modelSeries) totals.set(r.name, (totals.get(r.name) || 0) + n(r.cost_usd) + n(r.requests));
+    return [...totals.keys()].sort();
+  }
+
+  function trendPoints(t, pick) {
+    const byBucket = new Map();
+    for (const r of modelSeries) {
+      if (pick !== "all" && r.name !== pick) continue;
+      const b = n(r.bucket);
+      const cur = byBucket.get(b);
+      if (t.key === "p50_ttft_ms") {
+        // "all" is never offered for TTFT, so a pick is a single model here.
+        byBucket.set(b, r.p50_ttft_ms == null ? null : n(r.p50_ttft_ms));
+      } else {
+        byBucket.set(b, (cur || 0) + n(r[t.key]));
+      }
+    }
+    return rows.map((r) => {
+      const b = n(r.bucket);
+      return byBucket.has(b) ? byBucket.get(b) : (t.key === "p50_ttft_ms" ? null : 0);
+    });
+  }
+
+  // Amp-style line panel: thin line(s), 0 baseline, total up top, hover tip.
+  // Missing TTFT buckets (null) break the line instead of dipping to zero.
+  function lineChart(box, points, bucketMs, t, color) {
+    const W = Math.max(240, Math.floor(box.clientWidth || 600)), H = 220, R = 8, T = 10, B = 24;
+    const vals = points.filter((v) => v != null);
+    const max = Math.max(0, ...vals);
+    let step = niceStep(max / 5);
+    if (t.key !== "cost_usd") step = Math.max(1, step);
+    const ticks = Math.max(1, Math.ceil(max / step - 1e-9));
+    const top = step * ticks > 0 ? step * ticks : step;
+    const labels = Array.from({ length: ticks + 1 }, (_, i) => t.axis(step * i));
+    const L = Math.max(...labels.map((x) => x.length)) * 6.5 + 12;
+    const root = svg("svg", { width: W, height: H, viewBox: "0 0 " + W + " " + H, role: "img" });
+    const y = (v) => T + (H - T - B) * (1 - v / top);
+    const x = (i) => rows.length <= 1 ? L + (W - L - R) / 2 : L + (W - L - R) * (i / (rows.length - 1));
+    labels.forEach((text, i) => {
+      const yy = Math.round(y(step * i)) + 0.5;
+      root.append(svg("line", { x1: L, x2: W - R, y1: yy, y2: yy, stroke: "var(--grid)", "stroke-width": 1 }));
+      const tx = svg("text", { x: L - 8, y: yy + 4, "text-anchor": "end" }); tx.textContent = text; root.append(tx);
+    });
+    const labelEvery = Math.max(1, Math.ceil(rows.length / Math.max(2, Math.floor((W - L - R) / 72))));
+    rows.forEach((r, i) => {
+      if (i % labelEvery !== 0 && i !== rows.length - 1) return;
+      const tx = svg("text", { x: x(i), y: H - 6, "text-anchor": i === rows.length - 1 ? "end" : "middle" });
+      tx.textContent = rows.length > 1 && i === 0 ? when(n(r.bucket), bucketMs)
+        : rows.length > 1 && i === rows.length - 1 ? "Just now" : when(n(r.bucket), bucketMs);
+      root.append(tx);
+    });
+    // Build path segments, breaking at nulls.
+    let d = "", run = false;
+    points.forEach((v, i) => {
+      if (v == null || !(v >= 0)) { run = false; return; }
+      d += (run ? "L" : "M") + x(i).toFixed(1) + "," + y(v).toFixed(1);
+      run = true;
+    });
+    if (d) root.append(svg("path", { d, fill: "none", stroke: color, "stroke-width": 1.75, "stroke-linejoin": "round", "stroke-linecap": "round" }));
+    const tip = el("div", { class: "tip" });
+    points.forEach((v, i) => {
+      if (v == null) return;
+      const c = svg("circle", { cx: x(i), cy: y(v), r: 3, fill: color, opacity: "0" });
+      root.append(c);
+      const slot = rows.length > 1 ? (W - L - R) / (rows.length - 1) : W - L - R;
+      const hit = svg("rect", { class: "hit line-hit", x: Math.max(L, x(i) - slot / 2), y: T, width: slot, height: H - T - B, fill: "transparent" });
+      hit.addEventListener("mouseenter", () => {
+        c.setAttribute("opacity", "1");
+        const head = new Date(n(rows[i].bucket)).toLocaleString([], bucketMs < 86400000 ? { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" } : { weekday: "short", month: "short", day: "numeric" });
+        tip.replaceChildren(el("b", {}, head), el("div", {}, el("span", { class: "sw", style: "background:" + color }), el("span", {}, t.title), el("span", {}, t.fmt(v))));
+        tip.style.display = "block";
+      });
+      hit.addEventListener("mousemove", (e) => {
+        const b = box.getBoundingClientRect();
+        tip.style.left = Math.max(0, Math.min(e.clientX - b.left + 12, b.width - tip.offsetWidth)) + "px";
+        tip.style.top = Math.max(0, e.clientY - b.top - tip.offsetHeight - 8) + "px";
+      });
+      hit.addEventListener("mouseleave", () => { c.setAttribute("opacity", "0"); tip.style.display = "none"; });
+      root.append(hit);
+    });
+    return [root, tip];
+  }
+
+  function trends() {
+    if (!data) return;
+    const b = data.bucketMs;
+    const models = trendModels();
+    const colorOf = (name) => MODEL_COLORS[Math.max(0, models.indexOf(name)) % MODEL_COLORS.length];
+    for (const t of TRENDS) {
+      const sel = $("trend-" + t.id);
+      if (!sel) continue;
+      const options = [...(t.all ? [{ value: "all", label: t.title.replace(" by Model", "") + " (all models)" }] : []),
+        ...models.map((m) => ({ value: m, label: m }))];
+      const wanted = trendPick[t.id] && options.some((o) => o.value === trendPick[t.id]) ? trendPick[t.id] : (t.all ? "all" : models[0]);
+      trendPick[t.id] = wanted;
+      sel.replaceChildren(...options.map((o) => {
+        const opt = document.createElement("option");
+        opt.value = o.value; opt.textContent = o.label; opt.selected = o.value === wanted;
+        return opt;
+      }));
+      const box = $("trend-chart-" + t.id);
+      const totalEl = $("trend-total-" + t.id);
+      const noteEl = $("trend-note-" + t.id);
+      if (!models.length) {
+        box.replaceChildren(el("p", { class: "empty" }, "No data in this range yet."));
+        totalEl.textContent = "";
+        noteEl.textContent = "";
+        continue;
+      }
+      const points = trendPoints(t, wanted);
+      const vals = points.filter((v) => v != null);
+      totalEl.textContent = t.key === "p50_ttft_ms"
+        ? (vals.length ? ms(vals[vals.length - 1]) : "–")
+        : t.fmt(vals.reduce((a, c) => a + c, 0));
+      const color = wanted === "all" ? "var(--s1)" : colorOf(wanted);
+      box.replaceChildren(...lineChart(box, points, b, t, color));
+      noteEl.textContent = t.key === "p50_ttft_ms"
+        ? "Median first-token time per " + (b < 86400000 ? "bucket" : "day") + "; gaps have no streamed requests."
+        : wanted === "all" ? "All models combined." : "";
+    }
+  }
+
   function charts() {
     if (!data) return;
+    trends();
     const b = data.bucketMs;
     barChart($("tokens-chart"), rows, SERIES.filter((s) => !hidden.has(s.key)), b);
     barChart($("cost-chart"), rows, [{ key: "cost_usd", name: "API cost", color: "var(--s1)" }], b, true);
@@ -481,9 +649,10 @@ footer { color: var(--text-3); font-size: 12px; margin-top: 20px; }
       if (!res.ok) throw new Error("HTTP " + res.status);
       const d = await res.json();
       if (want !== range) return; // a newer range was picked meanwhile
-      const days = want === "24h" ? "24 hours" : want.replace("d", " days");
+      const days = want === "12h" ? "12 hours" : want === "24h" ? "24 hours" : want.replace("d", " days");
       data = d;
       rows = fillBuckets(d.series || [], d.since, d.now, d.bucketMs);
+      modelSeries = d.modelSeries || [];
       tiles(d.totals, days);
       limits(d.rateLimit);
       charts();
@@ -498,6 +667,7 @@ footer { color: var(--text-3); font-size: 12px; margin-top: 20px; }
 
   tabs();
   legend();
+  trendCards();
   load();
   setInterval(load, 60000);
 })();
