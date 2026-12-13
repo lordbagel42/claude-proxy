@@ -541,11 +541,19 @@ footer { color: var(--text-3); font-size: 12px; margin-top: 20px; }
       const tx = svg("text", { x: L - 8, y: yy + 4, "text-anchor": "end" }); tx.textContent = text; root.append(tx);
     });
     const labelEvery = Math.max(1, Math.ceil(rows.length / Math.max(2, Math.floor((W - L - R) / 72))));
+    let lastLabelX = -Infinity;
     rows.forEach((r, i) => {
-      if (i % labelEvery !== 0 && i !== rows.length - 1) return;
-      const tx = svg("text", { x: x(i), y: H - 6, "text-anchor": i === rows.length - 1 ? "end" : "middle" });
-      tx.textContent = rows.length > 1 && i === 0 ? when(n(r.bucket), bucketMs)
-        : rows.length > 1 && i === rows.length - 1 ? "Just now" : when(n(r.bucket), bucketMs);
+      const isLast = i === rows.length - 1;
+      if (i % labelEvery !== 0 && !isLast) return;
+      // Don't crowd the right edge: "Just now" replaces a nearby tick.
+      if (!isLast && (W - R) - x(i) < 56) return;
+      if (isLast && x(i) - lastLabelX < 56) {
+        const prev = root.querySelector(".x-last");
+        if (prev) prev.remove();
+      }
+      const tx = svg("text", { class: "x-last", x: x(i), y: H - 6, "text-anchor": isLast ? "end" : "middle" });
+      tx.textContent = isLast && rows.length > 1 ? "Just now" : when(n(r.bucket), bucketMs);
+      if (!isLast) lastLabelX = x(i);
       root.append(tx);
     });
     // Build path segments, breaking at nulls.
