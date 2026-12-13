@@ -124,8 +124,8 @@ secrets `CLOUDFLARE_API_TOKEN` (Workers edit permission) and
 ## Usage page
 
 `https://claude.raygen.dev/` (also `/stats`) is a public dashboard of
-aggregate usage: requests, input/output/cache tokens, tool calls by tool name,
-web searches, models, clients, stop reasons, errors, thinking and effort
+aggregate usage: requests, input/output/cache tokens (plus an overall total),
+tool calls by tool name, models, clients, stop reasons, errors, thinking and effort
 settings, latency and time to first token (including per-model trend panels for spend, requests, tokens, and median TTFT), subscription rate-limit utilization
 (5-hour and 7-day windows), what the traffic would have cost at pay-as-you-go
 API prices (`src/pricing.ts`; requests on models it doesn't know are counted

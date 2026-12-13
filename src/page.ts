@@ -276,7 +276,6 @@ footer { color: var(--text-3); font-size: 12px; margin-top: 20px; }
       ["Cache read", compact(t.cache_read), prompt ? pct(ratio(t.cache_read, prompt)) + " of prompt tokens" : ""],
       ["Cache write", compact(t.cache_write), full(t.cache_write)],
       ["Tool calls", compact(t.tool_calls), req ? ratio(t.tool_calls, req).toFixed(1) + " per request" : ""],
-      ["Web searches", compact(t.web_searches), ""],
       ["Errors", compact(t.errors), req ? pct(ratio(t.errors, req)) + " of requests" : ""],
       ["Avg latency", ms(t.avg_ms), "max " + ms(t.max_ms)],
       ["Avg first token", ms(t.avg_ttft_ms), "streamed requests"],
