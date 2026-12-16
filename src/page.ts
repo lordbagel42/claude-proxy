@@ -174,7 +174,7 @@ footer { color: var(--text-3); font-size: 12px; margin-top: 20px; }
     </div>
   </section>
 
-  <footer>Metadata only: no prompts or completions are stored. Data from <a href="/stats.json" style="color:inherit">/stats.json</a>; refreshes every minute.</footer>
+  <footer>Metadata only: no prompts or completions are stored. Data from <a href="/stats.json" style="color:inherit">/stats.json</a>; totals refresh every few minutes, recent requests every minute.</footer>
 </main>
 <script>
 (() => {
@@ -676,7 +676,9 @@ footer { color: var(--text-3); font-size: 12px; margin-top: 20px; }
   legend();
   trendCards();
   load();
-  setInterval(load, 60000);
+  // Hidden tabs skip the poll and catch up when shown again.
+  setInterval(() => { if (!document.hidden) load(); }, 60000);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) load(); });
 })();
 </script>
 </body>

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { collectStats, SCHEMA } from "../src/stats";
+import { collectStats, foldStats, SCHEMA } from "../src/stats";
 
 // node:sqlite has no types under this repo's worker-only tsconfig; pull it in
 // through a variable specifier so the typechecker leaves it alone.
@@ -39,9 +39,12 @@ function seeded(now: number) {
   return exec;
 }
 
+// Mid-hour, so the seeded rows land in fixed hourly buckets.
+const NOW = Date.UTC(2026, 11, 16, 15, 30);
+
 describe("collectStats modelSeries", () => {
   it("returns per-model buckets with a true median TTFT", () => {
-    const out = collectStats(seeded(Date.now()), "24h") as unknown as {
+    const out = collectStats(seeded(NOW), "24h", 0, NOW) as unknown as {
       modelSeries: Record<string, unknown>[];
       bucketMs: number;
       totals: Record<string, unknown>;
@@ -62,11 +65,60 @@ describe("collectStats modelSeries", () => {
   });
 
   it("uses 15-minute buckets and 0.5 days for the 12h range", () => {
-    const out = collectStats(seeded(Date.now()), "12h") as unknown as {
+    const out = collectStats(seeded(NOW), "12h", 0, NOW) as unknown as {
       range: string;
       days: number;
       bucketMs: number;
     };
     expect(out).toMatchObject({ range: "12h", days: 0.5, bucketMs: 900_000 });
+  });
+});
+
+describe("collectStats with folded days", () => {
+  it("matches the raw aggregates for every range", () => {
+    const db: SqliteDb = new DatabaseSync(":memory:");
+    db.exec(SCHEMA);
+    const ins = db.prepare(
+      `INSERT INTO requests (ts, key, path, model, client, stream, status,
+         error_type, ms, ttft_ms, input_tokens, output_tokens, cost_usd,
+         tool_calls, tool_names)
+       VALUES (?, 'k', '/v1/messages', ?, 'test', 1, ?, ?, ?, ?, 10, 5, ?, ?, ?)`,
+    );
+    const day = 86_400_000;
+    const now = Date.UTC(2026, 11, 16, 15, 37);
+    // Rows every 97 minutes for 40 days, so buckets straddle the fold and
+    // range edges; a mix of models, errors, unknown TTFTs, prices and tools.
+    for (let i = 0; i < 600; i++) {
+      const tools = ["Read", "Bash", "Read"].slice(0, i % 4);
+      ins.run(
+        now - i * 97 * 60_000,
+        i % 3 ? "a" : "b",
+        i % 11 ? 200 : 429,
+        i % 22 ? null : "rate_limit_error",
+        100 + i,
+        i % 5 ? (i * 37) % 1000 : null,
+        i % 7 ? 0.01 : null,
+        tools.length,
+        JSON.stringify(tools),
+      );
+    }
+    const exec = (sql: string, ...bindings: unknown[]) =>
+      db.prepare(sql).all(...bindings);
+    const ranges = ["12h", "24h", "7d", "30d", "90d"];
+    const raw = ranges.map((r) => collectStats(exec, r, 0, now));
+    const folded = Math.floor(now / day) * day;
+    foldStats(exec, 0, folded - 9 * day);
+    foldStats(exec, folded - 9 * day, folded);
+    const sorted = (s: ReturnType<typeof collectStats>) =>
+      JSON.parse(
+        JSON.stringify(s, (_, v) =>
+          typeof v === "number" ? Math.round(v * 1e6) / 1e6 : v,
+        ),
+      );
+    ranges.forEach((r, i) => {
+      expect(sorted(collectStats(exec, r, folded, now))).toEqual(
+        sorted(raw[i] as ReturnType<typeof collectStats>),
+      );
+    });
   });
 });

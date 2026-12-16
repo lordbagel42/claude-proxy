@@ -137,6 +137,13 @@ Each proxied request writes one metadata row to the `StatsStore` Durable Object
 (SQLite storage, a single instance; schema in `src/stats.ts`). It needs no
 setup beyond deploying; the `migrations` entry in `wrangler.jsonc` creates it.
 
+Durable Objects bill every row a query reads, and the Free plan stops all of
+an account's Durable Objects for the rest of the UTC day after 5M. So the page
+never aggregates the whole table: completed days are folded once into 6-hour
+rollups, each computation reads the rows it needs once, results are cached for
+5 to 60 minutes depending on the range, and once the page's queries have read
+1M rows in a UTC day it serves cached results until midnight.
+
 ## Analytics Engine
 
 Every `/v1/messages` and `count_tokens` request also writes one data point to the
